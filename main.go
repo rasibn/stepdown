@@ -3,7 +3,9 @@
 //
 //	go tool stepdown ./...
 //
-// See README.md for the rules.
+// Only uses within the same file count. A method's receiver is not a use,
+// so types go above their methods. Two declarations that use each other
+// are not reported. Generated files are skipped. See README.md for examples.
 package main
 
 import (
@@ -27,25 +29,27 @@ var Analyzer = &analysis.Analyzer{
 
 func run(pass *analysis.Pass) (any, error) {
 	for _, file := range pass.Files {
-		if ast.IsGenerated(file) {
-			continue
-		}
-
-		var decls []*decl
-		for _, node := range file.Decls {
-			if d := newDecl(pass, node); len(d.defines) > 0 {
-				decls = append(decls, d)
-			}
-		}
-
-		for _, d := range decls {
-			if user := firstUser(d, decls); user != nil && user.pos() > d.pos() {
-				pass.Reportf(d.pos(), "%s is declared above %s, which uses it; move %s below it",
-					d.name(), user.name(), d.name())
-			}
+		if !ast.IsGenerated(file) {
+			checkFile(pass, file)
 		}
 	}
 	return nil, nil
+}
+
+func checkFile(pass *analysis.Pass, file *ast.File) {
+	var decls []*decl
+	for _, node := range file.Decls {
+		if d := newDecl(pass, node); len(d.defines) > 0 {
+			decls = append(decls, d)
+		}
+	}
+
+	for _, d := range decls {
+		if user := firstUser(d, decls); user != nil && user.pos() > d.pos() {
+			pass.Reportf(d.pos(), "%s is declared above %s, which uses it; move %s below it",
+				d.name(), user.name(), d.name())
+		}
+	}
 }
 
 // decl is one top-level declaration: the names it defines and the names it
@@ -60,15 +64,17 @@ func newDecl(pass *analysis.Pass, node ast.Decl) *decl {
 	fn, _ := node.(*ast.FuncDecl)
 
 	ast.Inspect(node, func(n ast.Node) bool {
+		// Skip the receiver: it is not a use, so a type can go above its
+		// methods. A function without one has a nil Recv, which Inspect
+		// never visits, so this only matches methods.
 		if fn != nil && n == fn.Recv {
-			return false // a receiver is not a use, so types go above their methods
+			return false
 		}
 		id, ok := n.(*ast.Ident)
 		if !ok {
 			return true
 		}
-		// Methods are not in the package scope, so they are matched by name.
-		if obj := pass.TypesInfo.Defs[id]; obj != nil && (obj.Parent() == pass.Pkg.Scope() || fn != nil && id == fn.Name) {
+		if obj := pass.TypesInfo.Defs[id]; obj != nil && isTopLevel(pass, obj, id, fn) {
 			d.defines = append(d.defines, obj)
 		}
 		if obj := pass.TypesInfo.Uses[id]; obj != nil {
@@ -77,6 +83,16 @@ func newDecl(pass *analysis.Pass, node ast.Decl) *decl {
 		return true
 	})
 	return d
+}
+
+// isTopLevel reports whether obj, defined at id, is a top-level name rather
+// than a local one. Methods are not in the package scope, so a method is
+// recognised as the name of its declaration fn.
+func isTopLevel(pass *analysis.Pass, obj types.Object, id *ast.Ident, fn *ast.FuncDecl) bool {
+	if fn != nil && id == fn.Name {
+		return true
+	}
+	return obj.Parent() == pass.Pkg.Scope()
 }
 
 // firstUser returns the first declaration that uses something d defines,
