@@ -1,23 +1,19 @@
 # stepdown
 
 A Go linter for the **stepdown rule**: code should read from top to bottom.
-In each file, a declaration must come below a declaration that uses it, so
-you meet a name where it is used first and find its details further down.
+In each file:
 
-Written bottom-up, helpers first:
+- a **function** goes below its first use, so you meet it where it is called
+  and find its details further down;
+- a **type, variable or constant** goes just above its first use, so you see
+  it right before the code that needs it.
+
+Helpers first, data last:
 
 ```go
 package board
 
 import "fmt"
-
-// ✗ bullet is declared above format, which uses it; move bullet below it
-var bullet = "- "
-
-// ✗ Card is declared above format, which uses it; move Card below it
-type Card struct {
-	Title string
-}
 
 // ✗ format is declared above Print, which uses it; move format below it
 func format(c Card) string {
@@ -33,14 +29,26 @@ func (b *Board) Print() {
 		fmt.Println(format(c))
 	}
 }
+
+// ✗ Card should be declared just above format, its first use
+type Card struct {
+	Title string
+}
+
+// ✗ bullet should be declared just above format, its first use
+var bullet = "- "
 ```
 
-Top-down, the way stepdown wants it:
+The way stepdown wants it:
 
 ```go
 package board
 
 import "fmt"
+
+type Card struct {
+	Title string
+}
 
 type Board struct {
 	Cards []Card
@@ -52,15 +60,11 @@ func (b *Board) Print() {
 	}
 }
 
+var bullet = "- "
+
 func format(c Card) string {
 	return bullet + c.Title
 }
-
-type Card struct {
-	Title string
-}
-
-var bullet = "- "
 ```
 
 ## Install
@@ -84,25 +88,39 @@ or a pre-commit hook.
 
 ## Rules
 
-Every top-level declaration counts: functions, methods, types, constants and
-variables. This file passes:
+This file passes:
 
 ```go
 package board
 
 import "slices"
 
-// Nothing in this file uses NewBoard, so it can go anywhere.
-func NewBoard() *Board {
-	return &Board{}
+// Types, variables and constants may have each other in between, so they
+// build up in a chain: Status is used first by Card, Card by Board, and
+// Board by NewBoard.
+type Status int
+
+type Card struct {
+	ID     int
+	Title  string
+	Status Status
 }
 
-// A receiver is not a use, so a type goes above its methods.
 type Board struct {
 	Cards []Card
 }
 
-// Add uses Card and Todo, so they go below it.
+func NewBoard() *Board {
+	return &Board{}
+}
+
+// Add is the first use of Todo. A group counts as one declaration, used
+// when any name in it is used.
+const (
+	Todo Status = iota
+	Done
+)
+
 func (b *Board) Add(title string) {
 	b.Cards = append(b.Cards, Card{ID: len(b.Cards), Title: title, Status: Todo})
 }
@@ -115,29 +133,18 @@ func (b *Board) Move(id int, to Status) {
 func (b *Board) indexOf(id int) int {
 	return slices.IndexFunc(b.Cards, func(c Card) bool { return c.ID == id })
 }
-
-type Card struct {
-	ID     int
-	Title  string
-	Status Status
-}
-
-type Status int
-
-// A group counts as one declaration, used when any name in it is used.
-const (
-	Todo Status = iota
-	Done
-)
 ```
 
 Also:
 
+- **A method's receiver is a use**, so a type with no earlier use sits right
+  above its first method.
 - **Only the same file counts.** Files are read one at a time, so a
   declaration used only from other files (`main`, tests, an exported API) can
   go anywhere.
 - **Mutual use is ignored.** Two declarations that use each other, such as
-  `isEven` and `isOdd`, can't both be below the other, so neither is reported.
+  `isEven` and `isOdd`, can't both be placed by the rule, so neither is
+  reported.
 - **Generics work.** Using `List[int]` or calling `l.Push` on it counts as a
   use of `List[T]` and its `Push` method.
 - **Generated files are skipped**: files with a `// Code generated … DO NOT

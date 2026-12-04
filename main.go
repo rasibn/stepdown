@@ -1,5 +1,6 @@
 // Command stepdown checks that Go code reads from top to bottom: in each
-// file, a declaration must come below a declaration that uses it.
+// file, a function must come below its first use, and a type, variable or
+// constant just above it.
 //
 //	go tool stepdown ./...
 //
@@ -15,14 +16,14 @@ import (
 	"golang.org/x/tools/go/analysis/singlechecker"
 )
 
-func main() {
-	singlechecker.Main(Analyzer)
-}
-
 var Analyzer = &analysis.Analyzer{
 	Name: "stepdown",
-	Doc:  "reports declarations that come above every declaration in the same file that uses them",
+	Doc:  "reports functions declared above their first use, and types, variables and constants not declared just above it",
 	Run:  run,
+}
+
+func main() {
+	singlechecker.Main(Analyzer)
 }
 
 func run(pass *analysis.Pass) (any, error) {
@@ -38,11 +39,23 @@ func checkFile(pass *analysis.Pass, file *ast.File) {
 	decls := topLevelDecls(pass, file)
 
 	for _, d := range decls {
-		if user := firstOneWayUser(d, decls); user != nil && user.pos() > d.pos() {
+		user := firstOneWayUser(d, decls)
+		switch {
+		case user == nil:
+		case !d.isFunc && !isJustAbove(d, user, decls):
+			pass.Reportf(d.pos(), "%s should be declared just above %s, its first use",
+				d.name(), user.name())
+		case d.isFunc && d.pos() < user.pos():
 			pass.Reportf(d.pos(), "%s is declared above %s, which uses it; move %s below it",
 				d.name(), user.name(), d.name())
 		}
 	}
+}
+
+type decl struct {
+	isFunc  bool
+	defines []types.Object
+	used    map[types.Object]bool
 }
 
 func topLevelDecls(pass *analysis.Pass, file *ast.File) []*decl {
@@ -55,28 +68,11 @@ func topLevelDecls(pass *analysis.Pass, file *ast.File) []*decl {
 	return decls
 }
 
-func firstOneWayUser(d *decl, decls []*decl) *decl {
-	for _, other := range decls {
-		if other != d && other.uses(d) && !d.uses(other) {
-			return other
-		}
-	}
-	return nil
-}
-
-type decl struct {
-	defines []types.Object
-	used    map[types.Object]bool
-}
-
 func newDecl(pass *analysis.Pass, node ast.Decl) *decl {
-	d := &decl{used: make(map[types.Object]bool)}
-	fn, _ := node.(*ast.FuncDecl)
+	fn, isFunc := node.(*ast.FuncDecl)
+	d := &decl{isFunc: isFunc, used: make(map[types.Object]bool)}
 
 	ast.Inspect(node, func(n ast.Node) bool {
-		if isReceiver(fn, n) {
-			return false
-		}
 		id, ok := n.(*ast.Ident)
 		if !ok {
 			return true
@@ -92,6 +88,27 @@ func newDecl(pass *analysis.Pass, node ast.Decl) *decl {
 	return d
 }
 
+func firstOneWayUser(d *decl, decls []*decl) *decl {
+	for _, other := range decls {
+		if other != d && other.uses(d) && !d.uses(other) {
+			return other
+		}
+	}
+	return nil
+}
+
+func isJustAbove(d, user *decl, decls []*decl) bool {
+	if d.pos() > user.pos() {
+		return false
+	}
+	for _, between := range decls {
+		if between.pos() > d.pos() && between.pos() < user.pos() && between.isFunc {
+			return false
+		}
+	}
+	return true
+}
+
 func (d *decl) uses(other *decl) bool {
 	for _, obj := range other.defines {
 		if d.used[obj] {
@@ -104,10 +121,6 @@ func (d *decl) uses(other *decl) bool {
 func (d *decl) name() string { return d.defines[0].Name() }
 
 func (d *decl) pos() token.Pos { return d.defines[0].Pos() }
-
-func isReceiver(fn *ast.FuncDecl, n ast.Node) bool {
-	return fn != nil && fn.Recv != nil && n == fn.Recv
-}
 
 func inPackageScope(pass *analysis.Pass, obj types.Object) bool {
 	return obj.Parent() == pass.Pkg.Scope()

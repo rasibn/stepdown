@@ -31,6 +31,8 @@ func TestReadmeExamples(t *testing.T) {
 	}
 }
 
+var goBlock = regexp.MustCompile("(?s)```go\n(.*?)```")
+
 func goBlocks(markdown string) []string {
 	var blocks []string
 	for _, match := range goBlock.FindAllStringSubmatch(markdown, -1) {
@@ -38,8 +40,6 @@ func goBlocks(markdown string) []string {
 	}
 	return blocks
 }
-
-var goBlock = regexp.MustCompile("(?s)```go\n(.*?)```")
 
 func lint(t *testing.T, source string) []string {
 	dir := t.TempDir()
