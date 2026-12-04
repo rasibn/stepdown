@@ -69,7 +69,9 @@ func format(c Card) string {
 
 ## Install
 
-As a tool of your module (Go 1.24+):
+Requires Go 1.26 or later.
+
+As a tool of your module:
 
 ```sh
 go get -tool github.com/rasibn/stepdown@latest
@@ -145,8 +147,6 @@ Also:
 - **Mutual use is ignored.** Two declarations that use each other, such as
   `isEven` and `isOdd`, can't both be placed by the rule, so neither is
   reported.
-- **Generics work.** Using `List[int]` or calling `l.Push` on it counts as a
-  use of `List[T]` and its `Push` method.
 - **Generated files are skipped**: files with a `// Code generated … DO NOT
   EDIT.` comment.
 
