@@ -1,13 +1,13 @@
 # stepdown
 
-A Go linter that keeps each file in the order a person reads it: **data
-design first, then functions, both top-down.**
+A Go linter that keeps each file in reading order, with one rule:
 
-- **Data** (types, variables, constants) goes just above the first function
-  that uses it, so you know its shape before you see it used. Within that
-  data, each piece sits just below the data that uses it.
-- **Functions** sit below the function that first calls them, so you read
-  the big picture first and the helpers after.
+**Every declaration goes below its first use.** A function sits below the
+function that first calls it; a type sits below the type that first uses it.
+
+One exception, so you see the data before the code: **data (types,
+variables, constants) used by a function goes just above that function.**
+Data stays next to its first use, with only other data in between.
 
 ## Install
 
