@@ -4,29 +4,63 @@ A Go linter for the **stepdown rule**: code should read from top to bottom.
 In each file, a declaration must come below a declaration that uses it, so
 you meet a name where it is used first and find its details further down.
 
+Written bottom-up, helpers first:
+
 ```go
 package board
 
-// ✗ Card is declared above Board, which uses it; move Card below it
+import "fmt"
+
+// ✗ bullet is declared above format, which uses it; move bullet below it
+var bullet = "- "
+
+// ✗ Card is declared above format, which uses it; move Card below it
 type Card struct {
 	Title string
 }
 
+// ✗ format is declared above Print, which uses it; move format below it
+func format(c Card) string {
+	return bullet + c.Title
+}
+
 type Board struct {
 	Cards []Card
+}
+
+func (b *Board) Print() {
+	for _, c := range b.Cards {
+		fmt.Println(format(c))
+	}
 }
 ```
 
+Top-down, the way stepdown wants it:
+
 ```go
 package board
+
+import "fmt"
 
 type Board struct {
 	Cards []Card
 }
 
+func (b *Board) Print() {
+	for _, c := range b.Cards {
+		fmt.Println(format(c))
+	}
+}
+
+func format(c Card) string {
+	return bullet + c.Title
+}
+
 type Card struct {
 	Title string
 }
+
+var bullet = "- "
 ```
 
 ## Install
