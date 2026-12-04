@@ -1,12 +1,12 @@
 # stepdown
 
-A Go linter for the **stepdown rule**: code should read from top to bottom.
-In each file:
+A Go linter that keeps each file in the order a person reads it: **data
+design first, then functions top-down.**
 
-- a **function** goes below its first use, so you meet it where it is called
-  and find its details further down;
-- a **type, variable or constant** goes just above its first use, so you see
-  it right before the code that needs it.
+- **Data** (types, variables, constants) goes just above the code that first
+  uses it, so you know its shape before you see it used.
+- **Functions** go top-down: each one sits below the function that first
+  calls it, so you read the big picture first and the helpers after.
 
 Helpers first, data last:
 
@@ -39,7 +39,7 @@ type Card struct {
 var bullet = "- "
 ```
 
-The way stepdown wants it:
+Data, then functions top-down:
 
 ```go
 package board

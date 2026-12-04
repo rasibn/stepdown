@@ -1,6 +1,6 @@
-// Command stepdown checks that Go code reads from top to bottom: in each
-// file, a function must come below its first use, and a type, variable or
-// constant just above it.
+// Command stepdown checks that each Go file reads as a person would want:
+// data design first, then functions top-down. Types, variables and constants
+// go just above their first use; a function goes below its first caller.
 //
 //	go tool stepdown ./...
 //
