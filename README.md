@@ -1,12 +1,13 @@
 # stepdown
 
 A Go linter that keeps each file in the order a person reads it: **data
-design first, then functions top-down.**
+design first, then functions, both top-down.**
 
-- **Data** (types, variables, constants) goes just above the code that first
-  uses it, so you know its shape before you see it used.
-- **Functions** go top-down: each one sits below the function that first
-  calls it, so you read the big picture first and the helpers after.
+- **Data** (types, variables, constants) goes just above the first function
+  that uses it, so you know its shape before you see it used. Within that
+  data, each piece sits just below the data that uses it.
+- **Functions** sit below the function that first calls them, so you read
+  the big picture first and the helpers after.
 
 ## Install
 
@@ -38,10 +39,11 @@ package board
 
 import "slices"
 
-// Types, variables and constants may have each other in between, so they
-// build up in a chain: Status is used first by Card, Card by Board, and
-// Board by NewBoard.
-type Status int
+// Data top-down: Board uses Card, Card uses Status. The block sits just
+// above NewBoard, the first function that uses Board.
+type Board struct {
+	Cards []Card
+}
 
 type Card struct {
 	ID     int
@@ -49,16 +51,14 @@ type Card struct {
 	Status Status
 }
 
-type Board struct {
-	Cards []Card
-}
+type Status int
 
 func NewBoard() *Board {
 	return &Board{}
 }
 
-// Add is the first use of Todo. A group counts as one declaration, used
-// when any name in it is used.
+// Add is the first function to use Todo. A group counts as one declaration,
+// used when any name in it is used.
 const (
 	Todo Status = iota
 	Done

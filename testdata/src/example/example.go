@@ -18,12 +18,24 @@ func ping(n int) int {
 
 func pong(n int) int { return ping(n) }
 
-// Types just above their first use, which may be another type: fine.
-type Card struct{ Title string }
-
+// Data top-down, just above the first function that uses it: fine.
 type Board struct{ Cards []Card }
 
+type Card struct{ Title string }
+
 func (b *Board) Count() int { return len(b.Cards) }
+
+// Data above the data that uses it.
+type Item struct{ Name string } // want `Item should be declared just below Order, its first use`
+
+type Order struct{ Items []Item }
+
+// Data below the data that uses it, but past a function.
+type Shelf struct{ Books []Book }
+
+func (s *Shelf) Size() int { return len(s.Books) }
+
+type Book struct{ Title string } // want `Book should be declared just below Shelf, its first use`
 
 // A type below its first use.
 func Describe(t Ticket) string { return t.Title }

@@ -1,6 +1,7 @@
 // Command stepdown checks that each Go file reads as a person would want:
-// data design first, then functions top-down. Types, variables and constants
-// go just above their first use; a function goes below its first caller.
+// data design first, then functions, both top-down. Data (types, variables,
+// constants) goes just above the first function that uses it, each piece
+// just below the data that uses it; a function goes below its first caller.
 //
 //	go tool stepdown ./...
 //
@@ -18,7 +19,7 @@ import (
 
 var Analyzer = &analysis.Analyzer{
 	Name: "stepdown",
-	Doc:  "reports functions declared above their first use, and types, variables and constants not declared just above it",
+	Doc:  "reports declarations out of top-down order: data just above the functions that use it, functions below their first caller",
 	Run:  run,
 }
 
@@ -37,17 +38,13 @@ func run(pass *analysis.Pass) (any, error) {
 
 func checkFile(pass *analysis.Pass, file *ast.File) {
 	decls := topLevelDecls(pass, file)
+	data := dataOnly(decls)
 
 	for _, d := range decls {
-		user := firstOneWayUser(d, decls)
-		switch {
-		case user == nil:
-		case !d.isFunc && !isJustAbove(d, user, decls):
-			pass.Reportf(d.pos(), "%s should be declared just above %s, its first use",
-				d.name(), user.name())
-		case d.isFunc && d.pos() < user.pos():
-			pass.Reportf(d.pos(), "%s is declared above %s, which uses it; move %s below it",
-				d.name(), user.name(), d.name())
+		if d.isFunc {
+			checkFunc(pass, d, decls)
+		} else {
+			checkData(pass, d, decls, data)
 		}
 	}
 }
@@ -88,8 +85,39 @@ func newDecl(pass *analysis.Pass, node ast.Decl) *decl {
 	return d
 }
 
-func firstOneWayUser(d *decl, decls []*decl) *decl {
-	for _, other := range decls {
+func dataOnly(decls []*decl) []*decl {
+	var data []*decl
+	for _, d := range decls {
+		if !d.isFunc {
+			data = append(data, d)
+		}
+	}
+	return data
+}
+
+func checkFunc(pass *analysis.Pass, fn *decl, decls []*decl) {
+	if user := firstOneWayUser(fn, decls); user != nil && fn.pos() < user.pos() {
+		pass.Reportf(fn.pos(), "%s is declared above %s, which uses it; move %s below it",
+			fn.name(), user.name(), fn.name())
+	}
+}
+
+func checkData(pass *analysis.Pass, d *decl, decls, data []*decl) {
+	if user := firstOneWayUser(d, data); user != nil {
+		if !onlyDataBetween(user, d, decls) {
+			pass.Reportf(d.pos(), "%s should be declared just below %s, its first use",
+				d.name(), user.name())
+		}
+		return
+	}
+	if user := firstOneWayUser(d, decls); user != nil && !onlyDataBetween(d, user, decls) {
+		pass.Reportf(d.pos(), "%s should be declared just above %s, its first use",
+			d.name(), user.name())
+	}
+}
+
+func firstOneWayUser(d *decl, candidates []*decl) *decl {
+	for _, other := range candidates {
 		if other != d && other.uses(d) && !d.uses(other) {
 			return other
 		}
@@ -97,12 +125,12 @@ func firstOneWayUser(d *decl, decls []*decl) *decl {
 	return nil
 }
 
-func isJustAbove(d, user *decl, decls []*decl) bool {
-	if d.pos() > user.pos() {
+func onlyDataBetween(above, below *decl, decls []*decl) bool {
+	if above.pos() > below.pos() {
 		return false
 	}
 	for _, between := range decls {
-		if between.pos() > d.pos() && between.pos() < user.pos() && between.isFunc {
+		if between.pos() > above.pos() && between.pos() < below.pos() && between.isFunc {
 			return false
 		}
 	}
