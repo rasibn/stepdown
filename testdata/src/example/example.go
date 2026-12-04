@@ -40,3 +40,16 @@ func (c *Counter) Reset() { c.reset() }
 func double[T int | float64](v T) T { return v * 2 } // want `double is declared above Twice, which uses it; move double below it`
 
 func Twice() int { return double(2) }
+
+// A method of a generic type above its caller, called on an instance.
+type List[T any] struct{ items []T } // want `List is declared above Fill, which uses it; move List below it`
+
+func (l *List[T]) push(v T) { l.items = append(l.items, v) } // want `push is declared above Fill, which uses it; move push below it`
+
+func Fill() *List[int] {
+	l := &List[int]{}
+	l.push(1)
+	return l
+}
+
+// Generated files are skipped: see generated.go.

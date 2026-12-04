@@ -1,19 +1,9 @@
 // Command stepdown checks that Go code reads from top to bottom: in each
-// file, a declaration must come below a declaration that uses it. You meet a
-// name where it is used first, and find its details further down.
+// file, a declaration must come below a declaration that uses it.
 //
 //	go tool stepdown ./...
 //
-// Every top-level declaration counts: functions, methods, types, constants
-// and variables (a parenthesised group counts as one declaration).
-//
-//   - Only uses within the same file count, since files are read one at a
-//     time. Something nothing in its file uses (main, tests, an exported
-//     API) is fine anywhere.
-//   - A method's receiver is not a use, so a type still goes above its
-//     methods.
-//   - Two declarations that use each other can't both be below the other,
-//     so those uses are ignored.
+// See README.md for the rules.
 package main
 
 import (
@@ -37,74 +27,61 @@ var Analyzer = &analysis.Analyzer{
 
 func run(pass *analysis.Pass) (any, error) {
 	for _, file := range pass.Files {
-		// Skip code no one writes by hand, such as the main go test generates.
-		if !ast.IsGenerated(file) {
-			checkFile(pass, file)
+		if ast.IsGenerated(file) {
+			continue
+		}
+
+		var decls []*decl
+		for _, node := range file.Decls {
+			if d := newDecl(pass, node); len(d.defines) > 0 {
+				decls = append(decls, d)
+			}
+		}
+
+		for _, d := range decls {
+			if user := firstUser(d, decls); user != nil && user.pos() > d.pos() {
+				pass.Reportf(d.pos(), "%s is declared above %s, which uses it; move %s below it",
+					d.name(), user.name(), d.name())
+			}
 		}
 	}
 	return nil, nil
 }
 
-func checkFile(pass *analysis.Pass, file *ast.File) {
-	var decls []*decl
-	for _, node := range file.Decls {
-		if d := newDecl(pass, node); d != nil {
-			decls = append(decls, d)
-		}
-	}
-
-	for _, d := range decls {
-		user := firstUser(d, decls)
-		if user != nil && user.pos > d.pos {
-			pass.Reportf(d.pos, "%s is declared above %s, which uses it; move %s below it",
-				d.name, user.name, d.name)
-		}
-	}
-}
-
-// decl is one top-level declaration: what it defines, and which top-level
-// names it uses.
+// decl is one top-level declaration: the names it defines and the names it
+// uses. A parenthesised group, such as const ( … ), is one declaration.
 type decl struct {
-	name    string
-	pos     token.Pos
 	defines []types.Object
 	uses    map[types.Object]bool
 }
 
-// newDecl returns nil for declarations that define nothing, such as imports.
 func newDecl(pass *analysis.Pass, node ast.Decl) *decl {
 	d := &decl{uses: make(map[types.Object]bool)}
+	fn, _ := node.(*ast.FuncDecl)
 
-	switch node := node.(type) {
-	case *ast.FuncDecl:
-		d.defines = append(d.defines, pass.TypesInfo.Defs[node.Name])
-		// The signature and body, but not the receiver.
-		d.addUses(pass, node.Type)
-		if node.Body != nil {
-			d.addUses(pass, node.Body)
+	ast.Inspect(node, func(n ast.Node) bool {
+		if fn != nil && n == fn.Recv {
+			return false // a receiver is not a use, so types go above their methods
 		}
-
-	case *ast.GenDecl:
-		for _, spec := range node.Specs {
-			for _, id := range specNames(spec) {
-				if obj := pass.TypesInfo.Defs[id]; obj != nil {
-					d.defines = append(d.defines, obj)
-				}
-			}
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
 		}
-		d.addUses(pass, node)
-	}
-
-	if len(d.defines) == 0 {
-		return nil
-	}
-	d.name = d.defines[0].Name()
-	d.pos = d.defines[0].Pos()
+		// Methods are not in the package scope, so they are matched by name.
+		if obj := pass.TypesInfo.Defs[id]; obj != nil && (obj.Parent() == pass.Pkg.Scope() || fn != nil && id == fn.Name) {
+			d.defines = append(d.defines, obj)
+		}
+		if obj := pass.TypesInfo.Uses[id]; obj != nil {
+			d.uses[origin(obj)] = true
+		}
+		return true
+	})
 	return d
 }
 
-// firstUser returns the first declaration in the file that uses something d
-// defines, leaving out one that d uses in turn.
+// firstUser returns the first declaration that uses something d defines,
+// leaving out one that d uses in turn: two declarations that use each other
+// can't both be below the other.
 func firstUser(d *decl, decls []*decl) *decl {
 	for _, other := range decls {
 		if other != d && other.usesAny(d.defines) && !d.usesAny(other.defines) {
@@ -114,17 +91,9 @@ func firstUser(d *decl, decls []*decl) *decl {
 	return nil
 }
 
-// addUses records every name used inside n.
-func (d *decl) addUses(pass *analysis.Pass, n ast.Node) {
-	ast.Inspect(n, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok {
-			if obj := pass.TypesInfo.Uses[id]; obj != nil {
-				d.uses[origin(obj)] = true
-			}
-		}
-		return true
-	})
-}
+func (d *decl) name() string { return d.defines[0].Name() }
+
+func (d *decl) pos() token.Pos { return d.defines[0].Pos() }
 
 func (d *decl) usesAny(objs []types.Object) bool {
 	for _, obj := range objs {
@@ -135,19 +104,8 @@ func (d *decl) usesAny(objs []types.Object) bool {
 	return false
 }
 
-func specNames(spec ast.Spec) []*ast.Ident {
-	switch spec := spec.(type) {
-	case *ast.TypeSpec:
-		return []*ast.Ident{spec.Name}
-	case *ast.ValueSpec:
-		return spec.Names
-	default: // imports
-		return nil
-	}
-}
-
-// origin maps a use of a generic function, such as Map[int], to the
-// function it instantiates.
+// origin maps a method of an instantiated generic type, such as
+// List[int].Push, back to the method declared on List[T].
 func origin(obj types.Object) types.Object {
 	if fn, ok := obj.(*types.Func); ok {
 		return fn.Origin()
